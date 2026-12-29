@@ -55,6 +55,7 @@ namespace MacShell
         {
             _s = s; _dock = dock; _onChanged = onChanged; _onExit = onExit;
             Text = "Pengaturan UnoVoid";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;

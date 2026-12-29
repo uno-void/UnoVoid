@@ -386,6 +386,12 @@ namespace MacShell
 
         private static Icon CreateTrayIcon()
         {
+            try
+            {
+                Icon embedded = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (embedded != null) return embedded;
+            }
+            catch { }
             using (Bitmap bmp = new Bitmap(32, 32))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
