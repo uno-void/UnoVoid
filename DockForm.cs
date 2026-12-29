@@ -484,14 +484,16 @@ namespace MacShell
             const float SepSpace = 16f;
             int seps = 0;
             for (int i = 1; i < _slots.Count; i++) if (_slots[i].Section != _slots[i - 1].Section) seps++;
+
+            Rectangle scr = Screen.PrimaryScreen.Bounds;
+            float scrMain = IsVertical ? scr.Height : scr.Width;
             float contentMain = seps * SepSpace;
             for (int i = 0; i < _slots.Count; i++) { contentMain += _baseIconSize * _scales[i]; if (i < _slots.Count - 1) contentMain += _iconGap; }
 
-            Rectangle scr = Screen.PrimaryScreen.Bounds;
             float pillMain = _fullWidth
-                ? Math.Max(contentMain + PillPad * 2f, (IsVertical ? scr.Height : scr.Width) - _edgeMargin * 2f)
+                ? Math.Max(contentMain + PillPad * 2f, scrMain - _edgeMargin * 2f)
                 : (contentMain + PillPad * 2f);
-            int canvasMain = _fullWidth ? (IsVertical ? scr.Height : scr.Width) : Math.Max(260, (int)Math.Ceiling(pillMain) + 80);
+            int canvasMain = _fullWidth ? (int)Math.Ceiling(Math.Max(scrMain, pillMain + _edgeMargin * 2f)) : Math.Max(260, (int)Math.Ceiling(pillMain) + 80);
             int canvasW = IsVertical ? CrossAxisCanvas : canvasMain;
             int canvasH = IsVertical ? canvasMain : CrossAxisCanvas;
 
@@ -518,6 +520,8 @@ namespace MacShell
             }
             _pillScreenRect = new Rectangle(posX + (int)pillRect.X, posY + (int)pillRect.Y, (int)pillRect.Width, (int)pillRect.Height);
 
+            float drawRadius = _cornerRadius;
+
             bool auraOnlyFrame = !_animTimer.Enabled && _auraLevel > 0.012f;
             using (Graphics g = Graphics.FromImage(_surface.Bitmap))
             {
@@ -537,18 +541,18 @@ namespace MacShell
                 if (isLiquid && _slideOffset < 0.05f)
                 {
                     int ver = LiquidGlassEngine.WallpaperVersion;
-                    if (_glassCache == null || _glassRect != _pillScreenRect || Math.Abs(_glassRadius - _cornerRadius) > 0.2f || _glassVer != ver)
+                    if (_glassCache == null || _glassRect != _pillScreenRect || Math.Abs(_glassRadius - drawRadius) > 0.2f || _glassVer != ver)
                     {
                         if (_glassCache != null) { _glassCache.Dispose(); _glassCache = null; }
-                        _glassCache = LiquidGlassEngine.RenderRefractedPill(_pillScreenRect, _cornerRadius, 18f, 26f, 3.6f, Color.FromArgb(16, 22, 36), 0.05f);
-                        _glassRect = _pillScreenRect; _glassRadius = _cornerRadius; _glassVer = ver;
+                        _glassCache = LiquidGlassEngine.RenderRefractedPill(_pillScreenRect, drawRadius, 18f, 26f, 3.6f, Color.FromArgb(16, 22, 36), 0.05f);
+                        _glassRect = _pillScreenRect; _glassRadius = drawRadius; _glassVer = ver;
                     }
                     if (_glassCache != null)
                     {
                         g.DrawImageUnscaled(_glassCache, (int)pillRect.X, (int)pillRect.Y);
                         if (_fileDragActive)
                         {
-                            using (GraphicsPath dp = Native.RoundedRect(pillRect, _cornerRadius))
+                            using (GraphicsPath dp = Native.RoundedRect(pillRect, drawRadius))
                             using (Pen dpen = new Pen(Color.FromArgb(215, 0, 122, 255), 2f)) g.DrawPath(dpen, dp);
                         }
                         drewRefracted = true;
@@ -564,14 +568,14 @@ namespace MacShell
                         : (isMidnight ? Color.FromArgb(Math.Min(252, alpha + 18), 11, 18, 38) : Color.FromArgb(Math.Min(250, alpha + 20), 14, 15, 21));
                     Color rimC = isLight ? Color.FromArgb(165, 255, 255, 255) : (isMidnight ? Color.FromArgb(120, 130, 185, 255) : Color.FromArgb(85, 255, 255, 255));
 
-                    using (GraphicsPath pp = Native.RoundedRect(pillRect, _cornerRadius))
+                    using (GraphicsPath pp = Native.RoundedRect(pillRect, drawRadius))
                     using (LinearGradientBrush bg = new LinearGradientBrush(new PointF(pillRect.X, pillRect.Y), new PointF(pillRect.X, pillRect.Bottom), topC, botC))
                     using (Pen outer = new Pen(_fileDragActive ? Color.FromArgb(215, 0, 122, 255) : Color.FromArgb(isLight ? 40 : 88, 0, 0, 0), _fileDragActive ? 2f : 1.1f))
                     using (Pen inner = new Pen(rimC, 1.1f))
                     {
                         g.FillPath(bg, pp);
                         g.DrawPath(outer, pp);
-                        using (GraphicsPath ip = Native.RoundedRect(new RectangleF(pillRect.X + 1f, pillRect.Y + 1f, pillRect.Width - 2f, pillRect.Height - 2f), Math.Max(0f, _cornerRadius - 1f)))
+                        using (GraphicsPath ip = Native.RoundedRect(new RectangleF(pillRect.X + 1f, pillRect.Y + 1f, pillRect.Width - 2f, pillRect.Height - 2f), Math.Max(0f, drawRadius - 1f)))
                             g.DrawPath(inner, ip);
                     }
                 }
@@ -590,7 +594,7 @@ namespace MacShell
                     Bitmap auraSp = EnsureAuraGlowSprite();
                     if (auraSp != null)
                     {
-                        using (GraphicsPath clipDock = Native.RoundedRect(pillRect, _cornerRadius))
+                        using (GraphicsPath clipDock = Native.RoundedRect(pillRect, drawRadius))
                         {
                             GraphicsState st = g.Save();
                             g.SetClip(clipDock);

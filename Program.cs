@@ -420,7 +420,10 @@ namespace MacShell
 
                 List<AppItem> c1 = AppCatalog.GetCachedStartMenuApps();
                 int cnt = c1.Count;
-                Assert(cnt >= 5, "discovered apps");
+                Assert(cnt >= 15, "discovered apps including AppsFolder");
+                Assert(AppCatalog.SearchApps(c1, "note", 10).Count >= 1, "note/notepad found in search");
+                List<AppItem> vscTest = new List<AppItem> { new AppItem { Name = "Visual Studio Code", ProcessName = "Code" } };
+                Assert(AppCatalog.SearchApps(vscTest, "vsc", 5).Count == 1 && AppCatalog.SearchApps(vscTest, "code", 5).Count == 1, "smart app search");
                 c1.Clear();
                 Assert(AppCatalog.GetCachedStartMenuApps().Count == cnt, "catalog isolated");
                 AppCatalog.ReleaseCatalogIcons();
