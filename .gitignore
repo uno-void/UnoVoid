@@ -1,0 +1,13 @@
+# Built binaries
+*.exe
+*.pdb
+
+# Local runtime state & user preferences
+settings.ini
+dock.txt
+notes.txt
+screentime.txt
+notch_state.txt
+selftest_out.txt
+selftest_err.txt
+error.log
