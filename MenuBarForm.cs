@@ -391,8 +391,8 @@ namespace MacShell
         public void SetFullscreenHidden(bool hidden)
         {
             _fullscreenHidden = hidden;
-            if (hidden) { HidePopups(); if (Visible) Hide(); }
-            else if (!Visible) { Show(); TopMost = true; RenderBar(); }
+            if (hidden) { Native.MenuBarVisualInsetTop = 0; HidePopups(); if (Visible) Hide(); }
+            else if (!Visible) { Native.MenuBarVisualInsetTop = _reserveSpace ? CurrentHeight : 0; Show(); TopMost = true; RenderBar(); }
         }
 
         public void RegisterAppBar()
@@ -422,6 +422,7 @@ namespace MacShell
             Native.SHAppBarMessage(Native.ABM_QUERYPOS, ref abd);
             abd.rc.Left = scr.Left; abd.rc.Top = scr.Top; abd.rc.Right = scr.Right; abd.rc.Bottom = scr.Top + bh;
             Native.SHAppBarMessage(Native.ABM_SETPOS, ref abd);
+            Native.MenuBarVisualInsetTop = bh;
             Bounds = target;
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, scr.Left, scr.Top, scr.Width, bh, Native.SWP_NOACTIVATE);
             _appBarPositioned = true;
@@ -429,6 +430,7 @@ namespace MacShell
 
         public void UnregisterAppBar()
         {
+            Native.MenuBarVisualInsetTop = 0;
             if (!_appBarRegistered || !IsHandleCreated) return;
             Native.APPBARDATA abd = new Native.APPBARDATA { cbSize = Marshal.SizeOf(typeof(Native.APPBARDATA)), hWnd = Handle };
             Native.SHAppBarMessage(Native.ABM_REMOVE, ref abd);

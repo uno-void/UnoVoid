@@ -45,6 +45,8 @@ namespace MacShell
         public const int ABM_REMOVE = 0x00000001;
         public const int ABM_QUERYPOS = 0x00000002;
         public const int ABM_SETPOS = 0x00000003;
+        public const int ABM_GETSTATE = 0x00000004;
+        public const int ABM_GETTASKBARPOS = 0x00000005;
         public const int ABE_LEFT = 0;
         public const int ABE_TOP = 1;
         public const int ABE_RIGHT = 2;
@@ -352,8 +354,45 @@ namespace MacShell
         }
 
         private const int MacWinMarginX = 5;
-        private const int MacWinMarginY = 6;
+        private const int MacWinMarginY = 5;
         private const int MacSplitGap = 6;
+
+        public static int MenuBarVisualInsetTop;
+        public static int DockVisualInsetBottom;
+        public static int DockVisualInsetLeft;
+        public static int DockVisualInsetRight;
+
+        // Measures pixels already reserved by a non-autohide Windows Taskbar on the given edge so DockAppBarHost NEVER double-stacks above it!
+        public static int GetTaskbarReservedEdge(string pos, Rectangle scr)
+        {
+            try
+            {
+                APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)) };
+                uint state = (uint)SHAppBarMessage(ABM_GETSTATE, ref abd);
+                if ((state & 1u) != 0u) return 0; // ABS_AUTOHIDE enabled -> taskbar reserves 0px
+                if (SHAppBarMessage(ABM_GETTASKBARPOS, ref abd) == IntPtr.Zero) return 0;
+                int px = 0;
+                if (pos == "Bottom" && abd.uEdge == ABE_BOTTOM) px = scr.Bottom - abd.rc.Top;
+                else if (pos == "Left" && abd.uEdge == ABE_LEFT) px = abd.rc.Right - scr.Left;
+                else if (pos == "Right" && abd.uEdge == ABE_RIGHT) px = scr.Right - abd.rc.Left;
+                return (px > 0 && px < 180) ? px : 0;
+            }
+            catch { return 0; }
+        }
+
+        // Exact visual desktop work area directly between Menu Bar and Dock (immune to hidden Windows Taskbar double-reservation on any laptop/DPI).
+        public static Rectangle GetMacSafeWorkArea(IntPtr hwnd)
+        {
+            System.Windows.Forms.Screen scrObj = System.Windows.Forms.Screen.FromHandle(hwnd);
+            if (!scrObj.Primary) return scrObj.WorkingArea;
+            Rectangle b = scrObj.Bounds;
+            int l = b.Left + Math.Max(0, DockVisualInsetLeft);
+            int t = b.Top + Math.Max(0, MenuBarVisualInsetTop);
+            int r = b.Right - Math.Max(0, DockVisualInsetRight);
+            int bt = b.Bottom - Math.Max(0, DockVisualInsetBottom);
+            if (r - l < 400 || bt - t < 300) return scrObj.WorkingArea;
+            return new Rectangle(l, t, r - l, bt - t);
+        }
 
         // Forces DWM & UWP ApplicationFrameHost to rebuild the rounded corner clip geometry (fixes square-corner lock after leaving Snap/Maximize).
         private static void SetRoundedBoundsWithRefresh(IntPtr hwnd, int x, int y, int w, int h, bool noActivate)
@@ -363,6 +402,33 @@ namespace MacShell
             SetWindowPos(hwnd, IntPtr.Zero, x, y, Math.Max(100, w - 1), h, flags);
             EnableRoundedCorners(hwnd, 2);
             SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, flags);
+        }
+
+        // Places the window's VISIBLE frame (DWMWA_EXTENDED_FRAME_BOUNDS) at exact screen coords [visL, visT, visR, visB].
+        // Runs a post-restore DWM feedback pass so invisible border growth after leaving Snap/Maximize NEVER creates extra gaps on any DPI!
+        private static void SetRoundedBoundsExactVisible(IntPtr hwnd, int visL, int visT, int visR, int visB, bool noActivate)
+        {
+            int visW = Math.Max(200, visR - visL);
+            int visH = Math.Max(140, visB - visT);
+            int pL, pT, pR, pB;
+            GetInvisibleBorderPadding(hwnd, out pL, out pT, out pR, out pB);
+            SetRoundedBoundsWithRefresh(hwnd, visL - pL, visT - pT, visW + pL + pR, visH + pT + pB, noActivate);
+
+            RECT curWin, actualExt;
+            if (GetWindowRect(hwnd, out curWin) && DwmGetWindowAttribute(hwnd, 9, out actualExt, Marshal.SizeOf(typeof(RECT))) == 0)
+            {
+                int dL = visL - actualExt.Left;
+                int dT = visT - actualExt.Top;
+                int dR = visR - actualExt.Right;
+                int dB = visB - actualExt.Bottom;
+                if ((Math.Abs(dL) >= 2 || Math.Abs(dT) >= 2 || Math.Abs(dR) >= 2 || Math.Abs(dB) >= 2)
+                    && Math.Abs(dL) <= 28 && Math.Abs(dT) <= 28 && Math.Abs(dR) <= 28 && Math.Abs(dB) <= 28)
+                {
+                    uint flags = SWP_NOZORDER | SWP_FRAMECHANGED | (noActivate ? SWP_NOACTIVATE : 0u);
+                    SetWindowPos(hwnd, IntPtr.Zero, curWin.Left + dL, curWin.Top + dT,
+                        Math.Max(200, curWin.Width - dL + dR), Math.Max(140, curWin.Height - dT + dB), flags);
+                }
+            }
         }
 
         public static void TileForegroundWindow(int mode) // 0=Left, 1=Right, 2=Full, 3=Center
@@ -377,18 +443,14 @@ namespace MacShell
                 fg = wins[0].Hwnd;
             }
             if (IsIconic(fg) || IsZoomed(fg) || IsWindowArranged(fg)) ShowWindow(fg, SW_RESTORE);
-            Rectangle wa = System.Windows.Forms.Screen.FromHandle(fg).WorkingArea;
-            int pL, pT, pR, pB;
-            GetInvisibleBorderPadding(fg, out pL, out pT, out pR, out pB);
-            int halfW = (wa.Width - MacWinMarginX * 2 - MacSplitGap) / 2;
-            int rightW = wa.Width - MacWinMarginX * 2 - MacSplitGap - halfW;
-            int h = Math.Max(200, wa.Height - MacWinMarginY * 2);
-            Rectangle target;
-            if (mode == 0) target = new Rectangle(wa.Left + MacWinMarginX - pL, wa.Top + MacWinMarginY - pT, halfW + pL + pR, h + pT + pB);
-            else if (mode == 1) target = new Rectangle(wa.Left + MacWinMarginX + halfW + MacSplitGap - pL, wa.Top + MacWinMarginY - pT, rightW + pL + pR, h + pT + pB);
-            else if (mode == 2) target = new Rectangle(wa.Left + MacWinMarginX - pL, wa.Top + MacWinMarginY - pT, (wa.Width - MacWinMarginX * 2) + pL + pR, h + pT + pB);
-            else target = new Rectangle(wa.Left + wa.Width / 8, wa.Top + wa.Height / 10, wa.Width * 3 / 4, wa.Height * 4 / 5);
-            SetRoundedBoundsWithRefresh(fg, target.X, target.Y, target.Width, target.Height, false);
+            Rectangle safe = GetMacSafeWorkArea(fg);
+            int halfW = (safe.Width - MacWinMarginX * 2 - MacSplitGap) / 2;
+            int visT = safe.Top + MacWinMarginY;
+            int visB = safe.Bottom - MacWinMarginY;
+            if (mode == 0) SetRoundedBoundsExactVisible(fg, safe.Left + MacWinMarginX, visT, safe.Left + MacWinMarginX + halfW, visB, false);
+            else if (mode == 1) SetRoundedBoundsExactVisible(fg, safe.Left + MacWinMarginX + halfW + MacSplitGap, visT, safe.Right - MacWinMarginX, visB, false);
+            else if (mode == 2) SetRoundedBoundsExactVisible(fg, safe.Left + MacWinMarginX, visT, safe.Right - MacWinMarginX, visB, false);
+            else SetRoundedBoundsExactVisible(fg, safe.Left + safe.Width / 8, safe.Top + safe.Height / 10, safe.Right - safe.Width / 8, safe.Bottom - safe.Height / 10, false);
             ForceFocusWindow(fg);
         }
 
@@ -453,15 +515,11 @@ namespace MacShell
             string proc = GetProcessNameForWindow(hwnd);
             if (string.IsNullOrEmpty(proc) || IsSelfProcess(proc)) return false;
             Rectangle scr = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
-            Rectangle wa = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
-            if (wa.Width < 400 || wa.Height < 300 || wa == scr) return false;
+            Rectangle safe = GetMacSafeWorkArea(hwnd);
+            if (safe.Width < 400 || safe.Height < 300 || safe == scr) return false;
 
             ShowWindow(hwnd, SW_RESTORE);
-            int pL, pT, pR, pB;
-            GetInvisibleBorderPadding(hwnd, out pL, out pT, out pR, out pB);
-            int w = Math.Max(300, wa.Width - MacWinMarginX * 2);
-            int h = Math.Max(200, wa.Height - MacWinMarginY * 2);
-            SetRoundedBoundsWithRefresh(hwnd, wa.Left + MacWinMarginX - pL, wa.Top + MacWinMarginY - pT, w + pL + pR, h + pT + pB, false);
+            SetRoundedBoundsExactVisible(hwnd, safe.Left + MacWinMarginX, safe.Top + MacWinMarginY, safe.Right - MacWinMarginX, safe.Bottom - MacWinMarginY, false);
             return true;
         }
 
@@ -526,33 +584,26 @@ namespace MacShell
             if (DwmGetWindowAttribute(hwnd, 9, out extRc, Marshal.SizeOf(typeof(RECT))) != 0)
                 if (!GetWindowRect(hwnd, out extRc)) return false;
             Rectangle wa = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
-            if (wa.Width < 600 || wa.Height < 300) return false;
+            Rectangle safe = GetMacSafeWorkArea(hwnd);
+            if (safe.Width < 600 || safe.Height < 300) return false;
 
             int halfGap = MacSplitGap / 2;
-            bool alreadyInset = extRc.Left >= wa.Left + MacWinMarginX - 1 && extRc.Top >= wa.Top + MacWinMarginY - 1 &&
-                                extRc.Right <= wa.Right - MacWinMarginX + 1 && extRc.Bottom <= wa.Bottom - MacWinMarginY + 1;
-            int newL, newR, newT, newB;
-            if (alreadyInset)
-            {
-                newL = extRc.Left; newR = extRc.Right; newT = extRc.Top; newB = extRc.Bottom;
-            }
-            else
-            {
-                bool flushLeft = Math.Abs(extRc.Left - wa.Left) <= 4;
-                bool flushRight = Math.Abs(extRc.Right - wa.Right) <= 4;
-                bool flushTop = Math.Abs(extRc.Top - wa.Top) <= 4;
-                bool flushBottom = Math.Abs(extRc.Bottom - wa.Bottom) <= 4;
-                newL = flushLeft ? (wa.Left + MacWinMarginX) : (extRc.Left + halfGap);
-                newR = flushRight ? (wa.Right - MacWinMarginX) : (extRc.Right - halfGap);
-                newT = flushTop ? (wa.Top + MacWinMarginY) : (extRc.Top + halfGap);
-                newB = flushBottom ? (wa.Bottom - MacWinMarginY) : (extRc.Bottom - halfGap);
-            }
-            int newW = newR - newL, newH = newB - newT;
-            if (newW < 220 || newH < 160) return false;
+            int midX = safe.Left + safe.Width / 2;
+            int midY = safe.Top + safe.Height / 2;
+            bool flushLeft = Math.Abs(extRc.Left - safe.Left) <= 12 || Math.Abs(extRc.Left - wa.Left) <= 12;
+            bool flushRight = Math.Abs(extRc.Right - safe.Right) <= 12 || Math.Abs(extRc.Right - wa.Right) <= 12;
+            bool flushTop = Math.Abs(extRc.Top - safe.Top) <= 12 || Math.Abs(extRc.Top - wa.Top) <= 12;
+            bool flushBottom = Math.Abs(extRc.Bottom - safe.Bottom) <= 16 || Math.Abs(extRc.Bottom - wa.Bottom) <= 16;
 
-            int pL, pT, pR, pB;
-            GetInvisibleBorderPadding(hwnd, out pL, out pT, out pR, out pB);
-            int finalX = newL - pL, finalY = newT - pT, finalW = newW + pL + pR, finalH = newH + pT + pB;
+            int newL = flushLeft ? (safe.Left + MacWinMarginX)
+                : (Math.Abs(extRc.Left - midX) <= 16 ? (midX + (MacSplitGap - halfGap)) : (extRc.Left + halfGap));
+            int newR = flushRight ? (safe.Right - MacWinMarginX)
+                : (Math.Abs(extRc.Right - midX) <= 16 ? (midX - halfGap) : (extRc.Right - halfGap));
+            int newT = flushTop ? (safe.Top + MacWinMarginY)
+                : (Math.Abs(extRc.Top - midY) <= 16 ? (midY + (MacSplitGap - halfGap)) : (extRc.Top + halfGap));
+            int newB = flushBottom ? (safe.Bottom - MacWinMarginY)
+                : (Math.Abs(extRc.Bottom - midY) <= 16 ? (midY - halfGap) : (extRc.Bottom - halfGap));
+            if (newR - newL < 220 || newB - newT < 160) return false;
 
             // Clearing DWM's Arranged/Snapped state is REQUIRED on Windows 11 before DWM will draw rounded corners!
             WINDOWPLACEMENT wp = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
@@ -560,17 +611,17 @@ namespace MacShell
             {
                 wp.rcNormalPosition = new RECT
                 {
-                    Left = finalX - wa.Left,
-                    Top = finalY - wa.Top,
-                    Right = (finalX - wa.Left) + finalW,
-                    Bottom = (finalY - wa.Top) + finalH
+                    Left = newL - wa.Left,
+                    Top = newT - wa.Top,
+                    Right = newR - wa.Left,
+                    Bottom = newB - wa.Top
                 };
                 wp.showCmd = SW_SHOWNORMAL;
                 SetWindowPlacement(hwnd, ref wp);
             }
             if (IsWindowArranged(hwnd))
                 ShowWindow(hwnd, SW_RESTORE);
-            SetRoundedBoundsWithRefresh(hwnd, finalX, finalY, finalW, finalH, true);
+            SetRoundedBoundsExactVisible(hwnd, newL, newT, newR, newB, true);
             return true;
         }
 

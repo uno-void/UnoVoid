@@ -39,6 +39,7 @@ namespace MacShell
         private bool _showTooltips = true;
         private bool _showRunningDots = true;
         private string _hideMode = "Stay";
+        private bool _hideWinTaskbar = true;
         private bool _fullscreenHidden;
 
         private float PillThickness { get { return _baseIconSize + 24f; } }
@@ -173,6 +174,7 @@ namespace MacShell
             if (!_enableAudioAura) { _auraLevel = 0f; _auraTimer.Stop(); }
             else if (!_auraTimer.Enabled) { _auraTimer.Interval = 500; _auraTimer.Start(); }
             _hideMode = s.DockHideMode ?? "Stay";
+            _hideWinTaskbar = s.HideWindowsTaskbar;
             if (_hideMode == "Stay") { _revealAutoHide = true; _slideOffset = 0f; }
             else if (_hideMode == "Intelligent") _revealAutoHide = true;
             SyncDockAppBar();
@@ -182,12 +184,34 @@ namespace MacShell
         private void SyncDockAppBar()
         {
             if (_hideMode == "Stay" && !_fullscreenHidden && Visible)
-                _appBar.Reserve(_position, (int)Math.Ceiling(PillThickness + _edgeMargin + 4f));
+            {
+                int visualInset = (int)Math.Ceiling(PillThickness + _edgeMargin);
+                Native.DockVisualInsetBottom = _position == "Bottom" ? visualInset : 0;
+                Native.DockVisualInsetLeft = _position == "Left" ? visualInset : 0;
+                Native.DockVisualInsetRight = _position == "Right" ? visualInset : 0;
+
+                int needed = visualInset + 4;
+                int existingTb = _hideWinTaskbar ? Native.GetTaskbarReservedEdge(_position, Screen.PrimaryScreen.Bounds) : 0;
+                int extra = needed - existingTb;
+                if (extra > 0) _appBar.Reserve(_position, extra);
+                else _appBar.Release();
+            }
             else
+            {
+                Native.DockVisualInsetBottom = 0;
+                Native.DockVisualInsetLeft = 0;
+                Native.DockVisualInsetRight = 0;
                 _appBar.Release();
+            }
         }
 
-        public void UnregisterAppBar() { _appBar.Release(); }
+        public void UnregisterAppBar()
+        {
+            Native.DockVisualInsetBottom = 0;
+            Native.DockVisualInsetLeft = 0;
+            Native.DockVisualInsetRight = 0;
+            _appBar.Release();
+        }
 
         public void SetFullscreenHidden(bool hidden)
         {
