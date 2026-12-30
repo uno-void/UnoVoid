@@ -1221,7 +1221,7 @@ namespace MacShell
                         }
                     }
                     if (loadedAny && !IsDisposed && IsHandleCreated)
-                        BeginInvoke((Action)delegate { if (Visible) Invalidate(); });
+                        BeginInvoke((Action)delegate { if (!IsDisposed && Visible) Invalidate(); });
                 }
                 catch { }
                 finally { Interlocked.Exchange(ref _iconLoadBusy, 0); }

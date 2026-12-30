@@ -251,23 +251,19 @@ namespace MacShell
                    _appleMenu.Visible || _windowMenu.Visible;
         }
 
-        private void HidePopups()
+        private void HidePopups(Form except = null)
         {
-            if (_appDrawer != null) _appDrawer.Hide();
-            if (_wifiPopup != null) _wifiPopup.Hide();
-            if (_controlCenter != null) _controlCenter.Hide();
-            if (_calendarPopup != null) _calendarPopup.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
-            if (_screenTimePopup != null) _screenTimePopup.Hide();
+            if (_appDrawer != null && _appDrawer != except) _appDrawer.Hide();
+            if (_wifiPopup != null && _wifiPopup != except) _wifiPopup.Hide();
+            if (_controlCenter != null && _controlCenter != except) _controlCenter.Hide();
+            if (_calendarPopup != null && _calendarPopup != except) _calendarPopup.Hide();
+            if (_projectPopup != null && _projectPopup != except) _projectPopup.Hide();
+            if (_screenTimePopup != null && _screenTimePopup != except) _screenTimePopup.Hide();
         }
 
         private void OpenScreenTimePopup()
         {
-            if (_appDrawer != null) _appDrawer.Hide();
-            if (_wifiPopup != null) _wifiPopup.Hide();
-            if (_controlCenter != null) _controlCenter.Hide();
-            if (_calendarPopup != null) _calendarPopup.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
+            HidePopups(_screenTimePopup);
             if (_screenTimePopup == null) _screenTimePopup = new ScreenTimePopup();
             int ax = _appRect.IsEmpty ? 16 : _appRect.Left;
             _screenTimePopup.ToggleAt(ax, CurrentHeight + 6);
@@ -275,10 +271,7 @@ namespace MacShell
 
         public void ToggleAppDrawer()
         {
-            if (_wifiPopup != null) _wifiPopup.Hide();
-            if (_controlCenter != null) _controlCenter.Hide();
-            if (_calendarPopup != null) _calendarPopup.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
+            HidePopups(_appDrawer);
             if (_appDrawer == null) _appDrawer = new AppDrawerPopup(_onOpenSettings, _onExit);
             _appDrawer.ToggleAt(10, CurrentHeight + 6);
         }
@@ -293,20 +286,14 @@ namespace MacShell
 
         private void OpenWifiPopup()
         {
-            if (_appDrawer != null) _appDrawer.Hide();
-            if (_controlCenter != null) _controlCenter.Hide();
-            if (_calendarPopup != null) _calendarPopup.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
+            HidePopups(_wifiPopup);
             if (_wifiPopup == null) _wifiPopup = new WifiPopupForm();
             _wifiPopup.ToggleAt(Width - 10, CurrentHeight + 6);
         }
 
         private void OpenControlCenter()
         {
-            if (_appDrawer != null) _appDrawer.Hide();
-            if (_wifiPopup != null) _wifiPopup.Hide();
-            if (_calendarPopup != null) _calendarPopup.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
+            HidePopups(_controlCenter);
             if (_controlCenter == null)
             {
                 _controlCenter = new ControlCenterPopup(
@@ -322,10 +309,7 @@ namespace MacShell
 
         private void OpenCalendar()
         {
-            if (_appDrawer != null) _appDrawer.Hide();
-            if (_wifiPopup != null) _wifiPopup.Hide();
-            if (_controlCenter != null) _controlCenter.Hide();
-            if (_projectPopup != null) _projectPopup.Hide();
+            HidePopups(_calendarPopup);
             if (_calendarPopup == null) _calendarPopup = new CalendarPopup();
             _calendarPopup.ToggleAt(Width - 10, CurrentHeight + 6);
         }
@@ -721,11 +705,6 @@ namespace MacShell
                 }
                 else _statsRect = Rectangle.Empty;
             }
-        }
-
-        private static void DrawHoverPill(Graphics g, Rectangle r, Color col)
-        {
-            // Intentionally no gray hover box so the Menu Bar stays clean & minimal.
         }
 
         // Clean geometric macOS-style menu emblem (sleek rounded 4-pane prism)

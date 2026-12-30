@@ -35,7 +35,6 @@ namespace MacShell
         public const int SW_HIDE = 0;
         public const int SW_SHOWNORMAL = 1;
         public const int SW_SHOW = 5;
-        public const int SW_MINIMIZE = 6;
         public const int SW_RESTORE = 9;
         public const int ULW_ALPHA = 2;
         public const byte AC_SRC_OVER = 0;
@@ -120,12 +119,6 @@ namespace MacShell
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct AccentPolicy { public int AccentState, AccentFlags; public uint GradientColor; public int AnimationId; }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WindowCompositionAttributeData { public int Attribute; public IntPtr Data; public int SizeOfData; }
-
-        [StructLayout(LayoutKind.Sequential)]
         private struct FILETIME { public uint dwLowDateTime, dwHighDateTime; }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -190,7 +183,6 @@ namespace MacShell
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-        [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
@@ -220,7 +212,6 @@ namespace MacShell
         [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG lpMsg);
         [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-        [DllImport("user32.dll")] private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
         [DllImport("user32.dll", ExactSpelling = true)] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
         [DllImport("user32.dll", ExactSpelling = true)] public static extern IntPtr GetDC(IntPtr hWnd);
         [DllImport("user32.dll", ExactSpelling = true)] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
@@ -279,25 +270,6 @@ namespace MacShell
         {
             if (hwnd == IntPtr.Zero) return;
             try { int on = 1; DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); } catch { }
-        }
-
-        public static void EnableAcrylic(IntPtr hwnd, uint tintAbgr)
-        {
-            if (hwnd == IntPtr.Zero) return;
-            try
-            {
-                AccentPolicy accent = new AccentPolicy { AccentState = 4, AccentFlags = 2, GradientColor = tintAbgr };
-                int size = Marshal.SizeOf(accent);
-                IntPtr ptr = Marshal.AllocHGlobal(size);
-                try
-                {
-                    Marshal.StructureToPtr(accent, ptr, false);
-                    WindowCompositionAttributeData data = new WindowCompositionAttributeData { Attribute = 19, SizeOfData = size, Data = ptr };
-                    SetWindowCompositionAttribute(hwnd, ref data);
-                }
-                finally { Marshal.FreeHGlobal(ptr); }
-            }
-            catch { }
         }
 
         public static bool IsTaskbarVisible()
