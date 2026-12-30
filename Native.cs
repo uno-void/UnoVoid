@@ -186,6 +186,7 @@ namespace MacShell
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
@@ -673,12 +674,10 @@ namespace MacShell
             return GetProcessInfoForWindow(hwnd, out exePath, out unused);
         }
 
-        public static string GetProcessInfoForWindow(IntPtr hwnd, out string exePath, out string aumid)
+        private static string QueryProcessInfoByPid(uint pid, out string exePath, out string aumid)
         {
             exePath = "";
             aumid = "";
-            uint pid;
-            GetWindowThreadProcessId(hwnd, out pid);
             if (pid == 0) return "";
             IntPtr hProc = OpenProcess(0x1000, false, pid);
             if (hProc != IntPtr.Zero)
@@ -704,6 +703,37 @@ namespace MacShell
             catch { return ""; }
         }
 
+        public static string GetProcessInfoForWindow(IntPtr hwnd, out string exePath, out string aumid)
+        {
+            exePath = "";
+            aumid = "";
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == 0) return "";
+            string proc = QueryProcessInfoByPid(pid, out exePath, out aumid);
+
+            // Windows 10/11 hosts UWP apps (Settings, Calculator, Store, Clock, etc.) inside ApplicationFrameHost.exe.
+            // Unwrap the child CoreWindow to get the REAL app process & AUMID so Settings matches the pinned icon and UWP apps get real HD icons!
+            if (string.Equals(proc, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+            {
+                uint realPid = 0;
+                EnumChildWindows(hwnd, delegate(IntPtr child, IntPtr lp)
+                {
+                    uint cpid;
+                    GetWindowThreadProcessId(child, out cpid);
+                    if (cpid != 0 && cpid != pid)
+                    {
+                        realPid = cpid;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+                if (realPid == 0) return ""; // ghost/suspended UWP frame without an active app
+                return QueryProcessInfoByPid(realPid, out exePath, out aumid);
+            }
+            return proc;
+        }
+
         public static string GetProcessNameForWindow(IntPtr hwnd)
         {
             string unused;
@@ -721,6 +751,9 @@ namespace MacShell
                 return "File Explorer";
             if (string.Equals(name, "Code", StringComparison.OrdinalIgnoreCase)) return "VS Code";
             if (string.Equals(name, "WindowsTerminal", StringComparison.OrdinalIgnoreCase)) return "Terminal";
+            if (string.Equals(name, "SystemSettings", StringComparison.OrdinalIgnoreCase)) return "Pengaturan";
+            if (string.Equals(name, "CalculatorApp", StringComparison.OrdinalIgnoreCase)) return "Calculator";
+            if (string.Equals(name, "WinStore.App", StringComparison.OrdinalIgnoreCase)) return "Microsoft Store";
             return char.ToUpper(name[0]) + name.Substring(1);
         }
 

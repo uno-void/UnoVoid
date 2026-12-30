@@ -269,6 +269,13 @@ namespace MacShell
             {
                 if (dynCount >= 6) break;
                 if (string.IsNullOrEmpty(w.ProcessName) || pinned.Contains(w.ProcessName) || addedDyn.Contains(w.ProcessName)) continue;
+                if (string.Equals(w.ProcessName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(w.ProcessName, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(w.ProcessName, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(w.ProcessName, "SearchHost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(w.ProcessName, "ScreenClippingHost", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(w.ProcessName, "LockApp", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 addedDyn.Add(w.ProcessName);
                 Bitmap bmp;
                 if (!_dynamicIcons.TryGetValue(w.ProcessName, out bmp))
@@ -276,7 +283,10 @@ namespace MacShell
                     bmp = AppCatalog.LoadAppIcon(w.ExePath, w.ProcessName, 128, w.Aumid);
                     _dynamicIcons[w.ProcessName] = bmp;
                 }
-                string label = w.ProcessName.Length > 0 ? char.ToUpper(w.ProcessName[0]) + w.ProcessName.Substring(1) : w.Title;
+                string label = string.Equals(w.ProcessName, "SystemSettings", StringComparison.OrdinalIgnoreCase) ? "Pengaturan"
+                    : (string.Equals(w.ProcessName, "CalculatorApp", StringComparison.OrdinalIgnoreCase) ? "Calculator"
+                    : (string.Equals(w.ProcessName, "WinStore.App", StringComparison.OrdinalIgnoreCase) ? "Microsoft Store"
+                    : (w.ProcessName.Length > 0 ? char.ToUpper(w.ProcessName[0]) + w.ProcessName.Substring(1) : w.Title)));
                 _slots.Add(new DockSlot
                 {
                     Item = new AppItem { Name = label, TargetPath = w.ExePath, ProcessName = w.ProcessName, IconBitmap = bmp },
