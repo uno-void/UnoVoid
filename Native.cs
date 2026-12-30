@@ -813,6 +813,39 @@ namespace MacShell
             return touchesBottom && tallEnough && wideEnough;
         }
 
+        public static bool IsWindowTrueFullscreen(Rectangle extRc, Rectangle scr, Rectangle wa, int style, string className)
+        {
+            if (scr.Width < 320 || scr.Height < 200) return false;
+            bool coversScreen = extRc.Left <= scr.Left + 2 && extRc.Top <= scr.Top + 2
+                && extRc.Right >= scr.Right - 2 && extRc.Bottom >= scr.Bottom - 2;
+            if (!coversScreen) return false;
+            if ((style & 0x00C00000) != 0x00C00000) return true; // borderless fullscreen (YouTube/Chrome/Edge/Brave/Firefox F11, VLC, games, slides)
+            return className == "ApplicationFrameWindow" && wa != scr; // UWP fullscreen covering AppBars (Media Player, Netflix, Photos)
+        }
+
+        public static bool IsForegroundTrueFullscreen()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || !IsWindow(fg) || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+            StringBuilder cls = new StringBuilder(64);
+            GetClassName(fg, cls, cls.Capacity);
+            string cn = cls.ToString();
+            if (cn == "Progman" || cn == "WorkerW" || cn == "Shell_TrayWnd" || cn == "Shell_SecondaryTrayWnd"
+                || IsShellOverlayClass(fg))
+                return false;
+            if (IsScreenCaptureOverlay(fg)) return false;
+            string proc = GetProcessNameForWindow(fg);
+            if (string.IsNullOrEmpty(proc) || IsSelfProcess(proc)) return false;
+
+            System.Windows.Forms.Screen scrObj = System.Windows.Forms.Screen.FromHandle(fg);
+            if (!scrObj.Primary) return false;
+
+            RECT rc;
+            if (DwmGetWindowAttribute(fg, 9, out rc, Marshal.SizeOf(typeof(RECT))) != 0)
+                if (!GetWindowRect(fg, out rc)) return false;
+            return IsWindowTrueFullscreen(new Rectangle(rc.Left, rc.Top, rc.Width, rc.Height), scrObj.Bounds, scrObj.WorkingArea, GetWindowLong(fg, -16), cn);
+        }
+
         public static bool IsForegroundHalfOrFullscreen()
         {
             IntPtr fg = GetForegroundWindow();

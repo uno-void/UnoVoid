@@ -216,8 +216,8 @@ namespace MacShell
         public void SetFullscreenHidden(bool hidden)
         {
             _fullscreenHidden = hidden;
-            if (hidden) { _appBar.Release(); if (Visible) Hide(); }
-            else if (!Visible) { Show(); TopMost = true; SyncDockAppBar(); RenderDock(); }
+            if (hidden) { if (Visible) Hide(); }
+            else if (!Visible) { Show(); TopMost = true; RenderDock(); }
         }
 
         public void RefreshWallpaper()

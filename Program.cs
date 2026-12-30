@@ -174,7 +174,15 @@ namespace MacShell
                     Native.SetTaskbarVisible(true);
                     _taskbarHiddenByUs = false;
                 }
-                if (taskbarGuard != null) taskbarGuard.Enabled = settings.HideWindowsTaskbar || (settings.EnableDock && settings.DockHideMode == "Stay");
+                if (taskbarGuard != null) taskbarGuard.Enabled = settings.HideWindowsTaskbar || (settings.EnableDock && settings.DockHideMode == "Stay") || settings.HideOnFullscreen;
+                if (!settings.HideOnFullscreen && isFullscreen)
+                {
+                    isFullscreen = false;
+                    if (menuBar != null && settings.EnableMenuBar) menuBar.SetFullscreenHidden(false);
+                    if (dock != null && settings.EnableDock) dock.SetFullscreenHidden(false);
+                    if (widgets != null) widgets.SetFullscreenHidden(false);
+                    if (smartNotch != null) smartNotch.SetFullscreenHidden(false);
+                }
 
                 if (menuBar != null)
                 {
@@ -229,6 +237,13 @@ namespace MacShell
             {
                 if (settings.HideWindowsTaskbar && Native.IsTaskbarVisible())
                     Native.SetTaskbarVisible(false);
+
+                // Reliable fullscreen detection for YouTube HTML5 / Chrome / Edge / VLC / Games (ABN_FULLSCREENAPP often misses browser fullscreen on Win11).
+                if (settings.HideOnFullscreen)
+                {
+                    bool nowFs = Native.IsForegroundTrueFullscreen();
+                    if (nowFs != isFullscreen) onFullscreen(nowFs);
+                }
 
                 // When Dock is in "Stay" mode, keep full windows & BOTH halves of split-screen windows cleanly aligned & rounded (skip while dragging mouse).
                 bool lmbDown = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
@@ -450,8 +465,12 @@ namespace MacShell
                     Assert(lp != null && lp.Width == 128, "macOS Launchpad icon");
 
                 Rectangle scr = new Rectangle(0, 0, 1920, 1080);
+                Rectangle wa = new Rectangle(0, 46, 1920, 924);
                 Assert(!Native.ShouldIntelligentHide(new Rectangle(200, 150, 900, 600), scr, false), "windowed visible");
                 Assert(Native.ShouldIntelligentHide(new Rectangle(0, 0, 1920, 1080), scr, true), "maximized hides");
+                Assert(Native.IsWindowTrueFullscreen(scr, scr, wa, 0x16000000, "Chrome_WidgetWin_1"), "youtube fullscreen hides");
+                Assert(!Native.IsWindowTrueFullscreen(wa, scr, wa, 0x16CF0000, "Chrome_WidgetWin_1"), "normal maximized stays visible");
+                Assert(!Native.IsWindowTrueFullscreen(scr, scr, scr, 0x16CF0000, "Chrome_WidgetWin_1"), "normal maximized w/ autohide stays visible");
                 Assert(Native.DetectCorner(0, 0, scr, 4) == 1 && Native.DetectCorner(2, 1078, scr, 4) == 3 && Native.DetectCorner(500, 500, scr, 4) == 0, "hot corners");
 
                 using (Bitmap lg = LiquidGlassEngine.RenderRefractedPill(new Rectangle(400, 980, 420, 62), 20f, 16f, 20f, 3f, Color.FromArgb(16, 22, 36), 0.12f))

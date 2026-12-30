@@ -375,8 +375,8 @@ namespace MacShell
         public void SetFullscreenHidden(bool hidden)
         {
             _fullscreenHidden = hidden;
-            if (hidden) { Native.MenuBarVisualInsetTop = 0; HidePopups(); if (Visible) Hide(); }
-            else if (!Visible) { Native.MenuBarVisualInsetTop = _reserveSpace ? CurrentHeight : 0; Show(); TopMost = true; RenderBar(); }
+            if (hidden) { HidePopups(); if (Visible) Hide(); }
+            else if (!Visible) { Show(); TopMost = true; RenderBar(); }
         }
 
         public void RegisterAppBar()
