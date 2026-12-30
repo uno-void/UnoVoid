@@ -77,7 +77,17 @@ namespace MacShell
                 Native.SetTaskbarVisible(false);
                 _taskbarHiddenByUs = true;
             }
-            settings.StartWithWindows = Native.GetStartWithWindows();
+            // Auto-migrate legacy MacShell startup key or repair moved UnoVoid.exe path so auto-startup ALWAYS works after shutdown/reboot!
+            if (settings.StartWithWindows || Native.HasLegacyStartupEntry())
+            {
+                settings.StartWithWindows = true;
+                if (!Native.GetStartWithWindows() || Native.HasLegacyStartupEntry())
+                    Native.SetStartWithWindows(true);
+            }
+            else
+            {
+                settings.StartWithWindows = Native.GetStartWithWindows();
+            }
 
             SpotlightForm spotlight = null;
             SettingsForm settingsForm = null;

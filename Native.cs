@@ -407,10 +407,46 @@ namespace MacShell
             return false;
         }
 
+        public static bool IsSnapAssistOrShellOverlayActive()
+        {
+            bool active = false;
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero && IsShellOverlayClass(fg)) return true;
+            EnumWindows(delegate(IntPtr hwnd, IntPtr lp)
+            {
+                if (!IsWindowVisible(hwnd) || IsWindowCloaked(hwnd)) return true;
+                if (IsShellOverlayClass(hwnd))
+                {
+                    RECT rc;
+                    if (GetWindowRect(hwnd, out rc) && rc.Width >= 240 && rc.Height >= 160)
+                    {
+                        active = true;
+                        return false;
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return active;
+        }
+
+        private static bool IsShellOverlayClass(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            StringBuilder sb = new StringBuilder(64);
+            GetClassName(hwnd, sb, sb.Capacity);
+            string cn = sb.ToString();
+            return cn == "MultitaskingViewFrame"
+                || cn == "XamlExplorerHostIslandWindow"
+                || cn == "ForegroundStaging"
+                || cn == "TaskListThumbnailWnd"
+                || cn == "Windows.UI.Core.CoreWindow";
+        }
+
         // Converts a newly maximized window into a cleanly framed macOS-style rounded window so all 4 rounded corners stay clearly visible.
         public static bool ApplyMacRoundedFullWindow(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || !IsZoomed(hwnd) || IsScreenCaptureOverlay(hwnd)) return false;
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || !IsZoomed(hwnd) || IsScreenCaptureOverlay(hwnd) || IsShellOverlayClass(hwnd)) return false;
+            if (IsSnapAssistOrShellOverlayActive()) return false;
             int style = GetWindowLong(hwnd, -16); // GWL_STYLE
             if ((style & 0x00C00000) == 0) return false; // skip borderless fullscreen games/videos
             string proc = GetProcessNameForWindow(hwnd);
@@ -473,11 +509,12 @@ namespace MacShell
 
         // Detects ANY Windows-snapped split-screen window via official IsWindowArranged() (supports 50/50, 60/40, 32/68, 3-col, 4-corner),
         // clears Windows DWM's square-corner Snap/Arranged state via SetWindowPlacement, and keeps its exact split ratio with crisp macOS rounded corners.
+        // Safely pauses whenever Windows 11 Snap Assist / Snap Layouts / Task View is open so Snap Assist never freezes!
         public static bool ApplyMacRoundedSplitWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd)) return false;
             if (!IsWindowArranged(hwnd)) return false; // fast-path exit before any DWM/OpenProcess calls!
-            if (IsWindowCloaked(hwnd) || IsScreenCaptureOverlay(hwnd)) return false;
+            if (IsWindowCloaked(hwnd) || IsScreenCaptureOverlay(hwnd) || IsShellOverlayClass(hwnd)) return false;
             int style = GetWindowLong(hwnd, -16);
             if ((style & 0x00C00000) == 0 || (style & 0x00040000) == 0) return false; // requires caption + resizable (WS_THICKFRAME)
             if ((GetWindowLong(hwnd, -20) & WS_EX_TOOLWINDOW) != 0) return false;
@@ -536,9 +573,11 @@ namespace MacShell
             return true;
         }
 
-        // Aligns ALL visible Windows-snapped split-screen windows (both left and right halves, even the unfocused half!).
+        // Aligns ALL visible Windows-snapped split-screen windows (both left and right halves, even the unfocused half!),
+        // automatically yielding whenever Windows 11 Snap Assist / Task View / Snap Layouts overlay is active.
         public static void ApplyMacRoundedSplitWindowsAll()
         {
+            if (IsSnapAssistOrShellOverlayActive()) return;
             EnumWindows(delegate(IntPtr hwnd, IntPtr lp)
             {
                 if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return true;
@@ -825,12 +864,29 @@ namespace MacShell
             catch { return false; }
         }
 
-        public static bool GetStartWithWindows()
+        public static bool HasLegacyStartupEntry()
         {
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
-                    return key != null && (key.GetValue("UnoVoid") != null || key.GetValue("MacShell") != null);
+                    return key != null && key.GetValue("MacShell") != null;
+            }
+            catch { return false; }
+        }
+
+        public static bool GetStartWithWindows()
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
+                {
+                    if (key == null) return false;
+                    string val = key.GetValue("UnoVoid") as string;
+                    if (string.IsNullOrWhiteSpace(val)) return false;
+                    string clean = val.Trim().Trim('"');
+                    return File.Exists(clean) && string.Equals(clean, exe, StringComparison.OrdinalIgnoreCase);
+                }
             }
             catch { return false; }
         }

@@ -35,7 +35,8 @@ namespace MacShell
         public static List<AppItem> LoadDockItems()
         {
             List<AppItem> items = new List<AppItem>();
-            if (File.Exists(DockConfigPath))
+            bool fileExisted = File.Exists(DockConfigPath);
+            if (fileExisted)
             {
                 try
                 {
@@ -59,31 +60,40 @@ namespace MacShell
             if (items.Count == 0)
             {
                 items.Add(MakeSpecial("File Explorer", "Finder"));
-                string chrome = FindFirstExisting(
-                    @"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                    @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\Application\chrome.exe"),
-                    @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
-                if (chrome != null) items.Add(MakeApp(chrome.IndexOf("chrome", StringComparison.OrdinalIgnoreCase) >= 0 ? "Chrome" : "Edge", chrome, ""));
 
-                string code = FindFirstExisting(
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe"),
-                    @"C:\Program Files\Microsoft VS Code\Code.exe");
-                if (code != null) items.Add(MakeApp("VS Code", code, ""));
+                // Smart auto-detect of popular apps installed on ANY Windows 11 laptop so first-run Dock looks rich right away!
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string prog = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string prog86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
 
-                string wt = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\wt.exe");
-                if (File.Exists(wt)) items.Add(MakeApp("Terminal", wt, ""));
-                else
-                {
-                    string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
-                    if (File.Exists(ps)) items.Add(MakeApp("Terminal", ps, ""));
-                }
-
+                TryAddFirst(items, "Chrome", Path.Combine(prog, @"Google\Chrome\Application\chrome.exe"), Path.Combine(prog86, @"Google\Chrome\Application\chrome.exe"), Path.Combine(local, @"Google\Chrome\Application\chrome.exe"));
+                TryAddFirst(items, "Brave", Path.Combine(prog, @"BraveSoftware\Brave-Browser\Application\brave.exe"), Path.Combine(local, @"BraveSoftware\Brave-Browser\Application\brave.exe"));
+                TryAddFirst(items, "Edge", Path.Combine(prog86, @"Microsoft\Edge\Application\msedge.exe"), Path.Combine(prog, @"Microsoft\Edge\Application\msedge.exe"));
+                TryAddFirst(items, "Firefox", Path.Combine(prog, @"Mozilla Firefox\firefox.exe"), Path.Combine(prog86, @"Mozilla Firefox\firefox.exe"));
+                TryAddFirst(items, "VS Code", Path.Combine(local, @"Programs\Microsoft VS Code\Code.exe"), Path.Combine(prog, @"Microsoft VS Code\Code.exe"));
+                TryAddFirst(items, "Terminal", Path.Combine(local, @"Microsoft\WindowsApps\wt.exe"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"));
+                TryAddFirst(items, "Word", Path.Combine(prog, @"Microsoft Office\root\Office16\WINWORD.EXE"), Path.Combine(prog86, @"Microsoft Office\root\Office16\WINWORD.EXE"));
+                TryAddFirst(items, "Excel", Path.Combine(prog, @"Microsoft Office\root\Office16\EXCEL.EXE"), Path.Combine(prog86, @"Microsoft Office\root\Office16\EXCEL.EXE"));
+                TryAddFirst(items, "PowerPoint", Path.Combine(prog, @"Microsoft Office\root\Office16\POWERPNT.EXE"), Path.Combine(prog86, @"Microsoft Office\root\Office16\POWERPNT.EXE"));
+                TryAddFirst(items, "CapCut", Path.Combine(local, @"CapCut\Apps\CapCut.exe"));
+                TryAddFirst(items, "OBS Studio", Path.Combine(prog, @"obs-studio\bin\64bit\obs64.exe"));
+                TryAddFirst(items, "Zoom", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Zoom\bin\Zoom.exe"));
+                items.Add(MakeApp("Photos", @"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App", ""));
+                items.Add(MakeApp("Notepad", @"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", ""));
+                items.Add(MakeApp("Calculator", @"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", ""));
                 items.Add(MakeSpecial("Pengaturan", "Settings"));
                 items.Add(MakeSpecial("Trash", "Trash"));
-                SaveDockItems(items);
+
+                // Only write default dock.txt when it didn't exist yet (never wipe a user's existing dock.txt on transient read error!)
+                if (!fileExisted) SaveDockItems(items);
             }
             return items;
+        }
+
+        private static void TryAddFirst(List<AppItem> items, string name, params string[] paths)
+        {
+            string found = FindFirstExisting(paths);
+            if (!string.IsNullOrEmpty(found)) items.Add(MakeApp(name, found, ""));
         }
 
         public static void SaveDockItems(List<AppItem> items)

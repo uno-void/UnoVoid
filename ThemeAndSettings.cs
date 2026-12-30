@@ -146,7 +146,7 @@ namespace MacShell
             {
                 File.WriteAllLines(path, new[]
                 {
-                    "# MacShell v2 Settings",
+                    "# UnoVoid Settings",
                     "Theme=" + Theme,
                     "FontFamily=" + FontFamily,
                     "EnableSpotlight=" + EnableSpotlight,

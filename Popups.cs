@@ -203,7 +203,7 @@ namespace MacShell
                 using (GraphicsPath p = Native.RoundedRect(setR, 13))
                 using (LinearGradientBrush br = new LinearGradientBrush(setR, _hoverId == 9 ? Color.FromArgb(36, 140, 255) : Color.FromArgb(0, 122, 255), Color.FromArgb(0, 96, 220), LinearGradientMode.Horizontal))
                     g.FillPath(br, p);
-                g.DrawString("Pengaturan MacShell", _bold, Brushes.White, new RectangleF(setR.X + 16, setR.Y, 185, setR.Height), lsf);
+                g.DrawString("Pengaturan UnoVoid", _bold, Brushes.White, new RectangleF(setR.X + 16, setR.Y, 185, setR.Height), lsf);
                 Rectangle ramP = new Rectangle(setR.Right - 82, setR.Y + 12, 70, 24);
                 using (GraphicsPath rp = Native.RoundedRect(ramP, 8))
                 using (SolidBrush rbg = new SolidBrush(Color.FromArgb(58, 0, 0, 0))) g.FillPath(rbg, rp);
