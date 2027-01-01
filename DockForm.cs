@@ -55,6 +55,8 @@ namespace MacShell
         private float[] _bounces = new float[0];
         private RectangleF[] _iconRects = new RectangleF[0];
         private int _hoverIndex = -1;
+        private float _hoverLightPos = -1f;
+        private float _hoverLightAlpha;
 
         private float _slideOffset;
         private bool _revealAutoHide = true;
@@ -486,6 +488,16 @@ namespace MacShell
             bool moving = Math.Abs(targetSlide - _slideOffset) > 0.003f;
             _hoverIndex = -1;
 
+            float targetLightAlpha = (inBand && _slideOffset < 0.25f) ? 1f : 0f;
+            if (inBand && _slideOffset < 0.25f)
+            {
+                float axisPos = IsVertical ? local.Y : local.X;
+                _hoverLightPos = _hoverLightPos < 0f ? axisPos : (_hoverLightPos + (axisPos - _hoverLightPos) * zSmooth);
+            }
+            _hoverLightAlpha += (targetLightAlpha - _hoverLightAlpha) * zSmooth;
+            if (Math.Abs(targetLightAlpha - _hoverLightAlpha) < 0.01f) _hoverLightAlpha = targetLightAlpha;
+            else moving = true;
+
             for (int i = 0; i < _slots.Count; i++)
             {
                 float targetScale = 1f;
@@ -584,6 +596,39 @@ namespace MacShell
                     if (_glassCache != null)
                     {
                         g.DrawImageUnscaled(_glassCache, (int)pillRect.X, (int)pillRect.Y);
+                        // Cursor-reactive Liquid Glass specular caustic shimmer (glides smoothly along the glass rim at 60FPS)
+                        if (_hoverLightAlpha > 0.02f && _hoverLightPos >= 0f && !IsVertical)
+                        {
+                            float span = Math.Min(260f, pillRect.Width * 0.42f);
+                            float lx = Math.Max(pillRect.X + 8f, Math.Min(pillRect.Right - span - 8f, _hoverLightPos - span * 0.5f));
+                            int aRim = (int)(168f * _hoverLightAlpha);
+                            int aGlow = (int)(36f * _hoverLightAlpha);
+                            using (GraphicsPath clipDock = Native.RoundedRect(pillRect, drawRadius))
+                            {
+                                GraphicsState st = g.Save();
+                                g.SetClip(clipDock);
+                                using (LinearGradientBrush sheen = new LinearGradientBrush(new RectangleF(lx, pillRect.Y, span, pillRect.Height * 0.48f), Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal))
+                                {
+                                    sheen.InterpolationColors = new ColorBlend
+                                    {
+                                        Positions = new[] { 0f, 0.5f, 1f },
+                                        Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(aGlow, 238, 248, 255), Color.FromArgb(0, 255, 255, 255) }
+                                    };
+                                    g.FillRectangle(sheen, lx, pillRect.Y, span, pillRect.Height * 0.45f);
+                                }
+                                using (LinearGradientBrush rimBr = new LinearGradientBrush(new RectangleF(lx, pillRect.Y, span, 4f), Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal))
+                                {
+                                    rimBr.InterpolationColors = new ColorBlend
+                                    {
+                                        Positions = new[] { 0f, 0.5f, 1f },
+                                        Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(aRim, 255, 255, 255), Color.FromArgb(0, 255, 255, 255) }
+                                    };
+                                    using (Pen rpen = new Pen(rimBr, 1.8f))
+                                        g.DrawLine(rpen, lx, pillRect.Y + 1.1f, lx + span, pillRect.Y + 1.1f);
+                                }
+                                g.Restore(st);
+                            }
+                        }
                         if (_fileDragActive)
                         {
                             using (GraphicsPath dp = Native.RoundedRect(pillRect, drawRadius))

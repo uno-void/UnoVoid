@@ -39,6 +39,7 @@ namespace MacShell
         {
             public string Path;
             public string Name;
+            public string Meta;
             public Bitmap Icon;
         }
 
@@ -102,8 +103,11 @@ namespace MacShell
         private readonly List<ShelfEntry> _shelf = new List<ShelfEntry>();
         private bool _dragHoverShelf;
         private int _shelfPressIdx = -1;
+        private bool _shelfDragAllPress;
         private Point _shelfPressPt;
         private bool _shelfDraggedOut;
+        private DateTime _lastEmptyClickUtc = DateTime.MinValue;
+        private ContextMenuStrip _shelfMenu;
 
         // Focus Pomodoro + Daily Water Tracker
         private int _timerRemainSec;
@@ -195,6 +199,7 @@ namespace MacShell
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             AllowDrop = true;
+            KeyPreview = true;
             Size = new Size(MaxW, MaxH);
 
             for (int i = 0; i < _waveBars.Length; i++) _waveBars[i] = 0.16f;
@@ -224,7 +229,7 @@ namespace MacShell
 
             Deactivate += delegate
             {
-                if (_expanded && !_dragHoverShelf && !_volDragging)
+                if (_expanded && !_dragHoverShelf && !_volDragging && !_shelfDraggedOut && (_shelfMenu == null || !_shelfMenu.Visible))
                 {
                     _expanded = false;
                     UpdateTargetSize();
@@ -335,8 +340,9 @@ namespace MacShell
             int midX = scr.Left + scr.Width / 2;
 
             bool lmbHeld = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
-            if (lmbHeld && !_expanded && !_shelfDraggedOut && pt.Y <= scr.Top + 34 && Math.Abs(pt.X - midX) <= 150)
+            if (lmbHeld && !_expanded && !_shelfDraggedOut && pt.Y <= scr.Top + 44 && Math.Abs(pt.X - midX) <= 240)
             {
+                PruneMissingShelfItems();
                 _lyricsStageMode = false;
                 _activeTab = 1;
                 _expanded = true;
@@ -748,6 +754,133 @@ namespace MacShell
             catch { }
         }
 
+        private static string FormatShelfMeta(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    int cnt = 0;
+                    try { cnt = Directory.GetFileSystemEntries(path).Length; } catch { }
+                    return cnt > 0 ? ("Folder · " + cnt + " item") : "Folder";
+                }
+                FileInfo fi = new FileInfo(path);
+                string ext = (fi.Extension ?? "").TrimStart('.').ToUpperInvariant();
+                if (string.IsNullOrEmpty(ext)) ext = "FILE";
+                long len = fi.Exists ? fi.Length : 0;
+                string sz = len >= 1048576 ? ((len / 1048576.0).ToString("0.0") + " MB")
+                    : (len >= 1024 ? ((len / 1024.0).ToString("0") + " KB") : (len + " B"));
+                return ext + " · " + sz;
+            }
+            catch { return "File"; }
+        }
+
+        private static Bitmap LoadShelfPreviewIcon(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path))
+                    return Native.ExtractHighResIconBitmap(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), 48);
+
+                string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp")
+                {
+                    using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (Image src = Image.FromStream(fs, false, false))
+                    {
+                        LiquidGlassEngine.ApplyExifOrientation(src);
+                        Bitmap thumb = new Bitmap(40, 40, PixelFormat.Format32bppArgb);
+                        using (Graphics g = Graphics.FromImage(thumb))
+                        {
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            using (GraphicsPath clip = Native.RoundedRect(new RectangleF(0, 0, 40, 40), 9f))
+                            {
+                                g.SetClip(clip);
+                                double sc = Math.Max(40.0 / src.Width, 40.0 / src.Height);
+                                float dw = (float)(src.Width * sc), dh = (float)(src.Height * sc);
+                                g.DrawImage(src, (40f - dw) * 0.5f, (40f - dh) * 0.5f, dw, dh);
+                            }
+                        }
+                        return thumb;
+                    }
+                }
+
+                Bitmap ico = Native.ExtractHighResIconBitmap(path, 48);
+                if (ico != null) return ico;
+                using (Icon fi = Icon.ExtractAssociatedIcon(path))
+                {
+                    if (fi != null)
+                    {
+                        using (Bitmap raw = fi.ToBitmap())
+                            return new Bitmap(raw, 40, 40);
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void PruneMissingShelfItems()
+        {
+            bool changed = false;
+            for (int i = _shelf.Count - 1; i >= 0; i--)
+            {
+                if (!File.Exists(_shelf[i].Path) && !Directory.Exists(_shelf[i].Path))
+                {
+                    if (_shelf[i].Icon != null) _shelf[i].Icon.Dispose();
+                    _shelf.RemoveAt(i);
+                    changed = true;
+                }
+            }
+            if (changed) SaveLocalState();
+        }
+
+        private void PasteClipboardFilesToShelf()
+        {
+            try
+            {
+                if (!Clipboard.ContainsFileDropList()) return;
+                System.Collections.Specialized.StringCollection list = Clipboard.GetFileDropList();
+                if (list == null || list.Count == 0) return;
+                foreach (string f in list) AddShelfPathInternal(f, false);
+                SaveLocalState();
+                RenderNotch();
+            }
+            catch { }
+        }
+
+        private void ShowShelfContextMenu(int idx, Point screenPt)
+        {
+            if (idx < 0 || idx >= _shelf.Count) return;
+            ShelfEntry entry = _shelf[idx];
+            if (_shelfMenu != null) { _shelfMenu.Dispose(); _shelfMenu = null; }
+            _shelfMenu = MenuBarForm.CreateStyledMenu();
+            ToolStripMenuItem openIt = new ToolStripMenuItem("Buka File");
+            openIt.Click += delegate { _expanded = false; UpdateTargetSize(); Native.OpenUri(entry.Path); };
+            ToolStripMenuItem copyIt = new ToolStripMenuItem("Salin File (Ctrl+C)");
+            copyIt.Click += delegate
+            {
+                try
+                {
+                    System.Collections.Specialized.StringCollection sc = new System.Collections.Specialized.StringCollection();
+                    sc.Add(entry.Path);
+                    Clipboard.SetFileDropList(sc);
+                }
+                catch { }
+            };
+            ToolStripMenuItem revealIt = new ToolStripMenuItem("Buka Lokasi Folder");
+            revealIt.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + entry.Path + "\"") { UseShellExecute = true }); }
+                catch { }
+            };
+            ToolStripMenuItem rmIt = new ToolStripMenuItem("Hapus dari Shelf");
+            rmIt.Click += delegate { int cur = _shelf.IndexOf(entry); if (cur >= 0) RemoveShelfAt(cur); };
+            _shelfMenu.Items.AddRange(new ToolStripItem[] { openIt, copyIt, revealIt, new ToolStripSeparator(), rmIt });
+            _shelfMenu.Show(screenPt);
+        }
+
         private void AddShelfPathInternal(string path, bool save)
         {
             if (string.IsNullOrEmpty(path) || (!File.Exists(path) && !Directory.Exists(path))) return;
@@ -760,25 +893,7 @@ namespace MacShell
             }
             string name = Path.GetFileName(path.TrimEnd('\\'));
             if (string.IsNullOrEmpty(name)) name = path;
-            Bitmap ico = null;
-            try
-            {
-                if (Directory.Exists(path))
-                    ico = Native.ExtractHighResIconBitmap(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), 48);
-                else
-                    ico = Native.ExtractHighResIconBitmap(path, 48);
-                if (ico == null)
-                {
-                    using (Icon fi = Icon.ExtractAssociatedIcon(path))
-                        if (fi != null)
-                        {
-                            using (Bitmap raw = fi.ToBitmap())
-                                ico = new Bitmap(raw, 36, 36);
-                        }
-                }
-            }
-            catch { }
-            _shelf.Add(new ShelfEntry { Path = path, Name = name, Icon = ico });
+            _shelf.Add(new ShelfEntry { Path = path, Name = name, Meta = FormatShelfMeta(path), Icon = LoadShelfPreviewIcon(path) });
             if (save) SaveLocalState();
         }
 
@@ -1993,49 +2108,100 @@ namespace MacShell
         {
             if (_shelf.Count == 0)
             {
-                Rectangle dropR = new Rectangle(body.X, body.Y + 6, body.Width, body.Height - 48);
-                using (GraphicsPath dp = Native.RoundedRect(dropR, 16f))
-                using (SolidBrush db = new SolidBrush(_dragHoverShelf ? Color.FromArgb(36, 0, 122, 255) : Color.FromArgb(14, 255, 255, 255)))
-                using (Pen pen = new Pen(_dragHoverShelf ? Color.FromArgb(220, 56, 162, 255) : Color.FromArgb(62, 255, 255, 255), 1.4f) { DashStyle = DashStyle.Dash })
+                Rectangle dropR = new Rectangle(body.X, body.Y + 4, body.Width, body.Height - 10);
+                using (GraphicsPath dp = Native.RoundedRect(dropR, 18f))
+                using (SolidBrush db = new SolidBrush(_dragHoverShelf ? Color.FromArgb(44, 0, 122, 255) : Color.FromArgb(14, 255, 255, 255)))
+                using (Pen pen = new Pen(_dragHoverShelf ? Color.FromArgb(235, 64, 174, 255) : Color.FromArgb(52, 255, 255, 255), _dragHoverShelf ? 1.8f : 1.25f) { DashStyle = DashStyle.Dash })
                 {
                     g.FillPath(db, dp);
                     g.DrawPath(pen, dp);
                 }
-                g.DrawString(_dragHoverShelf ? "Lepaskan file di sini!" : "Tarik file ke tepi atas layar untuk dititipkan", _btnF, Brushes.White, new RectangleF(dropR.X, dropR.Y + 42, dropR.Width, 24), csf);
-                using (SolidBrush mb = new SolidBrush(Color.FromArgb(146, 158, 182)))
-                    g.DrawString("Bisa drag keluar langsung ke Chrome, Word, atau WhatsApp", _subF, mb, new RectangleF(dropR.X, dropR.Y + 70, dropR.Width, 20), csf);
-            }
-            else
-            {
-                for (int i = 0; i < _shelf.Count; i++)
-                {
-                    Rectangle tile = GetShelfTileRect(body, i);
-                    bool hov = (_hoverHit == 200 + i);
-                    using (GraphicsPath tp = Native.RoundedRect(tile, 12f))
-                    using (SolidBrush tb = new SolidBrush(hov ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(20, 255, 255, 255)))
-                    using (Pen pen = new Pen(Color.FromArgb(28, 255, 255, 255), 1f))
-                    {
-                        g.FillPath(tb, tp);
-                        g.DrawPath(pen, tp);
-                    }
-                    if (_shelf[i].Icon != null)
-                        g.DrawImage(_shelf[i].Icon, new Rectangle(tile.X + 9, tile.Y + (tile.Height - 24) / 2, 24, 24));
-                    g.DrawString(_shelf[i].Name, _tinyF, Brushes.White, new RectangleF(tile.X + 40, tile.Y, tile.Width - 62, tile.Height), lsf);
 
+                // Clean minimal vector drop-tray emblem centered above hint
+                float icx = dropR.X + dropR.Width * 0.5f, icy = dropR.Y + 56f;
+                Color icCol = _dragHoverShelf ? Color.FromArgb(90, 190, 255) : Color.FromArgb(170, 184, 208);
+                using (GraphicsPath badge = Native.RoundedRect(new RectangleF(icx - 21f, icy - 21f, 42f, 42f), 13f))
+                using (SolidBrush bb = new SolidBrush(_dragHoverShelf ? Color.FromArgb(52, 0, 122, 255) : Color.FromArgb(20, 255, 255, 255)))
+                    g.FillPath(bb, badge);
+                using (Pen ip = new Pen(icCol, 2.0f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    g.DrawLine(ip, icx, icy - 9f, icx, icy + 4f);
+                    g.DrawLines(ip, new[] { new PointF(icx - 5.5f, icy - 1.5f), new PointF(icx, icy + 4.5f), new PointF(icx + 5.5f, icy - 1.5f) });
+                    g.DrawLines(ip, new[] { new PointF(icx - 10f, icy + 5f), new PointF(icx - 10f, icy + 10f), new PointF(icx + 10f, icy + 10f), new PointF(icx + 10f, icy + 5f) });
+                }
+
+                g.DrawString(_dragHoverShelf ? "Lepaskan untuk simpan ke Shelf" : "Tarik file atau folder ke sini", _btnF, Brushes.White, new RectangleF(dropR.X + 16, dropR.Y + 92, dropR.Width - 32, 22), csf);
+                using (SolidBrush mb = new SolidBrush(Color.FromArgb(138, 150, 174)))
+                    g.DrawString("Bisa langsung tarik keluar ke WhatsApp, Chrome, atau tempel dengan Ctrl+V", _tinyF, mb, new RectangleF(dropR.X + 16, dropR.Y + 118, dropR.Width - 32, 20), csf);
+                return;
+            }
+
+            for (int i = 0; i < _shelf.Count; i++)
+            {
+                Rectangle tile = GetShelfTileRect(body, i);
+                bool cardHov = (_hoverHit == 200 + i || _hoverHit == 210 + i);
+                using (GraphicsPath tp = Native.RoundedRect(tile, 13f))
+                using (SolidBrush tb = new SolidBrush(cardHov ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(18, 255, 255, 255)))
+                using (Pen pen = new Pen(cardHov ? Color.FromArgb(72, 255, 255, 255) : Color.FromArgb(26, 255, 255, 255), 1f))
+                {
+                    g.FillPath(tb, tp);
+                    g.DrawPath(pen, tp);
+                }
+
+                if (_shelf[i].Icon != null)
+                    g.DrawImage(_shelf[i].Icon, new Rectangle(tile.X + 10, tile.Y + (tile.Height - 32) / 2, 32, 32));
+
+                int textRightPad = cardHov ? 32 : 12;
+                g.DrawString(_shelf[i].Name, _btnF, Brushes.White, new RectangleF(tile.X + 50, tile.Y + 7, tile.Width - 50 - textRightPad, 19), lsf);
+                using (SolidBrush mb = new SolidBrush(Color.FromArgb(142, 154, 178)))
+                    g.DrawString(_shelf[i].Meta ?? "File", _tinyF, mb, new RectangleF(tile.X + 50, tile.Y + 27, tile.Width - 50 - textRightPad, 16), lsf);
+
+                if (cardHov)
+                {
                     Rectangle rm = GetShelfRemoveRect(tile);
-                    using (SolidBrush rb = new SolidBrush(_hoverHit == 210 + i ? Color.FromArgb(255, 95, 87) : Color.FromArgb(136, 148, 170)))
-                        g.DrawString("x", _tinyF, rb, rm, csf);
+                    bool rmHov = (_hoverHit == 210 + i);
+                    using (SolidBrush rbg = new SolidBrush(rmHov ? Color.FromArgb(215, 255, 69, 58) : Color.FromArgb(36, 255, 255, 255)))
+                        g.FillEllipse(rbg, rm);
+                    g.DrawString("x", _tinyF, Brushes.White, rm, csf);
                 }
             }
 
-            Rectangle addBtn = new Rectangle(body.X, body.Bottom - 34, _shelf.Count > 0 ? 148 : 176, 32);
-            DrawNotchBtn(g, addBtn, "+ Tambah File", _hoverHit == 220, true, csf);
-            if (_shelf.Count > 0)
+            // Minimal quiet footer (NO bulky '+ Tambah File' button!): drag-all pill when >=2 files + subtle ghost 'Bersihkan'
+            Rectangle footerR = new Rectangle(body.X, body.Bottom - 26, body.Width, 24);
+            if (_shelf.Count >= 2)
             {
-                Rectangle clrBtn = new Rectangle(body.Right - 96, body.Bottom - 34, 96, 32);
-                DrawNotchBtn(g, clrBtn, "Bersihkan", _hoverHit == 221, false, csf);
-                using (SolidBrush mb = new SolidBrush(Color.FromArgb(140, 152, 174)))
-                    g.DrawString("Tarik kartu keluar untuk kirim file", _tinyF, mb, new RectangleF(addBtn.Right + 10, body.Bottom - 34, clrBtn.Left - addBtn.Right - 16, 32), csf);
+                Rectangle dragAllR = GetShelfDragAllRect(body);
+                using (GraphicsPath ap = Native.RoundedRect(dragAllR, 11f))
+                using (SolidBrush ab = new SolidBrush(_hoverHit == 222 ? Color.FromArgb(52, 0, 122, 255) : Color.FromArgb(22, 255, 255, 255)))
+                using (Pen apen = new Pen(_hoverHit == 222 ? Color.FromArgb(140, 64, 174, 255) : Color.FromArgb(38, 255, 255, 255), 1f))
+                {
+                    g.FillPath(ab, ap);
+                    g.DrawPath(apen, ap);
+                }
+                g.DrawString("Tarik Semua (" + _shelf.Count + ")", _tinyF, Brushes.White, dragAllR, csf);
+            }
+            else
+            {
+                using (SolidBrush mb = new SolidBrush(Color.FromArgb(128, 140, 164)))
+                    g.DrawString("Tarik kartu keluar untuk kirim · Klik kanan opsi", _tinyF, mb, new RectangleF(footerR.X + 2, footerR.Y, footerR.Width - 90, footerR.Height), lsf);
+            }
+
+            Rectangle clrR = GetShelfClearRect(body);
+            using (SolidBrush cb = new SolidBrush(_hoverHit == 221 ? Color.FromArgb(255, 105, 97) : Color.FromArgb(142, 154, 176)))
+                g.DrawString("Bersihkan", _tinyF, cb, clrR, csf);
+
+            // Live translucent drop overlay when dragging more files over a populated Shelf
+            if (_dragHoverShelf)
+            {
+                Rectangle ovR = new Rectangle(body.X, body.Y + 4, body.Width, body.Height - 10);
+                using (GraphicsPath op = Native.RoundedRect(ovR, 16f))
+                using (SolidBrush ob = new SolidBrush(Color.FromArgb(205, 10, 18, 32)))
+                using (Pen open = new Pen(Color.FromArgb(235, 64, 174, 255), 1.8f) { DashStyle = DashStyle.Dash })
+                {
+                    g.FillPath(ob, op);
+                    g.DrawPath(open, op);
+                }
+                g.DrawString("Lepaskan untuk menambahkan ke Shelf", _btnF, Brushes.White, ovR, csf);
             }
         }
 
@@ -2044,13 +2210,23 @@ namespace MacShell
             int col = i % 2, row = i / 2;
             int gap = 8;
             int w = (body.Width - gap) / 2;
-            int h = 44;
-            return new Rectangle(body.X + col * (w + gap), body.Y + 6 + row * (h + 8), w, h);
+            int h = 50;
+            return new Rectangle(body.X + col * (w + gap), body.Y + 4 + row * (h + 7), w, h);
         }
 
         private static Rectangle GetShelfRemoveRect(Rectangle tile)
         {
-            return new Rectangle(tile.Right - 22, tile.Y + (tile.Height - 20) / 2, 18, 20);
+            return new Rectangle(tile.Right - 26, tile.Y + (tile.Height - 20) / 2, 20, 20);
+        }
+
+        private static Rectangle GetShelfDragAllRect(Rectangle body)
+        {
+            return new Rectangle(body.X, body.Bottom - 26, 124, 24);
+        }
+
+        private static Rectangle GetShelfClearRect(Rectangle body)
+        {
+            return new Rectangle(body.Right - 74, body.Bottom - 26, 74, 24);
         }
 
         private void DrawTabFocus(Graphics g, Rectangle body, StringFormat csf, StringFormat lsf)
@@ -2235,15 +2411,19 @@ namespace MacShell
             }
             else if (_activeTab == 1)
             {
+                if (_shelf.Count == 0)
+                {
+                    if (new Rectangle(body.X, body.Y + 4, body.Width, body.Height - 10).Contains(pt)) return 225;
+                    return 0;
+                }
                 for (int i = 0; i < _shelf.Count; i++)
                 {
                     Rectangle tile = GetShelfTileRect(body, i);
                     if (GetShelfRemoveRect(tile).Contains(pt)) return 210 + i;
                     if (tile.Contains(pt)) return 200 + i;
                 }
-                Rectangle addBtn = new Rectangle(body.X, body.Bottom - 34, _shelf.Count > 0 ? 148 : 176, 32);
-                if (addBtn.Contains(pt)) return 220;
-                if (_shelf.Count > 0 && new Rectangle(body.Right - 96, body.Bottom - 34, 96, 32).Contains(pt)) return 221;
+                if (_shelf.Count >= 2 && GetShelfDragAllRect(body).Contains(pt)) return 222;
+                if (GetShelfClearRect(body).Contains(pt)) return 221;
             }
             else if (_activeTab == 2)
             {
@@ -2326,6 +2506,17 @@ namespace MacShell
             }
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape && _expanded) { _expanded = false; UpdateTargetSize(); return; }
+            if (_expanded && _activeTab == 1 && e.Control && e.KeyCode == Keys.V)
+            {
+                e.SuppressKeyPress = true;
+                PasteClipboardFilesToShelf();
+            }
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -2334,17 +2525,33 @@ namespace MacShell
                 SetVolumeFromX(e.X);
                 return;
             }
-            if (_shelfPressIdx >= 0 && _shelfPressIdx < _shelf.Count && e.Button == MouseButtons.Left)
+            if ((_shelfPressIdx >= 0 || _shelfDragAllPress) && e.Button == MouseButtons.Left)
             {
                 int dx = e.X - _shelfPressPt.X, dy = e.Y - _shelfPressPt.Y;
                 if (dx * dx + dy * dy > 36)
                 {
-                    string path = _shelf[_shelfPressIdx].Path;
+                    string[] paths = null;
+                    if (_shelfDragAllPress && _shelf.Count > 0)
+                    {
+                        List<string> valid = new List<string>();
+                        foreach (ShelfEntry se in _shelf)
+                            if (File.Exists(se.Path) || Directory.Exists(se.Path)) valid.Add(se.Path);
+                        if (valid.Count > 0) paths = valid.ToArray();
+                    }
+                    else if (_shelfPressIdx >= 0 && _shelfPressIdx < _shelf.Count)
+                    {
+                        string p = _shelf[_shelfPressIdx].Path;
+                        if (File.Exists(p) || Directory.Exists(p)) paths = new[] { p };
+                    }
                     _shelfPressIdx = -1;
-                    _shelfDraggedOut = true;
-                    try { DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy | DragDropEffects.Move); }
-                    catch { }
-                    finally { _shelfDraggedOut = false; }
+                    _shelfDragAllPress = false;
+                    if (paths != null && paths.Length > 0)
+                    {
+                        _shelfDraggedOut = true;
+                        try { DoDragDrop(new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy | DragDropEffects.Move); }
+                        catch { }
+                        finally { _shelfDraggedOut = false; }
+                    }
                     return;
                 }
             }
@@ -2378,6 +2585,7 @@ namespace MacShell
         {
             base.OnMouseUp(e);
             if (_volDragging) { _volDragging = false; Capture = false; return; }
+            _shelfDragAllPress = false;
             if (_shelfPressIdx >= 0 && _shelfPressIdx < _shelf.Count)
             {
                 string path = _shelf[_shelfPressIdx].Path;
@@ -2391,6 +2599,12 @@ namespace MacShell
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right && _expanded && !_lyricsStageMode && _activeTab == 1)
+            {
+                int rh = HitTestExpanded(e.Location);
+                if (rh >= 200 && rh < 206) ShowShelfContextMenu(rh - 200, PointToScreen(e.Location));
+                return;
+            }
             if (e.Button != MouseButtons.Left) return;
             Rectangle pill = GetPillRect();
             if (!pill.Contains(e.Location))
@@ -2406,6 +2620,7 @@ namespace MacShell
                 {
                     _activeTab = hh - 100;
                     if (_activeTab == 0) RefreshVolumeStateAsync();
+                    if (_activeTab == 1) PruneMissingShelfItems();
                     if (_activeTab == 3 && !_prayerLoaded) FetchPrayerTimesAsync(true);
                     StartAnimLoop();
                     RenderNotch();
@@ -2443,17 +2658,25 @@ namespace MacShell
 
                 if (hh >= 210 && hh < 216) { RemoveShelfAt(hh - 210); return; }
                 if (hh >= 200 && hh < 206) { _shelfPressIdx = hh - 200; _shelfPressPt = e.Location; return; }
-                if (hh == 220)
+                if (hh == 222) { _shelfDragAllPress = true; _shelfPressPt = e.Location; return; }
+                if (hh == 225)
                 {
-                    using (OpenFileDialog dlg = new OpenFileDialog { Title = "Pilih file untuk dititipkan di Smart Notch Shelf", Multiselect = true })
+                    // Silent double-click shortcut on empty drop zone (zero visible button clutter)
+                    DateTime now = DateTime.UtcNow;
+                    if ((now - _lastEmptyClickUtc).TotalMilliseconds <= 420)
                     {
-                        if (dlg.ShowDialog() == DialogResult.OK)
+                        _lastEmptyClickUtc = DateTime.MinValue;
+                        using (OpenFileDialog dlg = new OpenFileDialog { Title = "Pilih file untuk dititipkan di Smart Notch Shelf", Multiselect = true })
                         {
-                            foreach (string f in dlg.FileNames) AddShelfPathInternal(f, false);
-                            SaveLocalState();
-                            RenderNotch();
+                            if (dlg.ShowDialog() == DialogResult.OK)
+                            {
+                                foreach (string f in dlg.FileNames) AddShelfPathInternal(f, false);
+                                SaveLocalState();
+                                RenderNotch();
+                            }
                         }
                     }
+                    else _lastEmptyClickUtc = now;
                     return;
                 }
                 if (hh == 221) { ClearShelf(); return; }
@@ -2497,6 +2720,7 @@ namespace MacShell
                 ReleaseMediaIcon();
                 foreach (ShelfEntry e in _shelf) if (e.Icon != null) e.Icon.Dispose();
                 _shelf.Clear();
+                if (_shelfMenu != null) { _shelfMenu.Dispose(); _shelfMenu = null; }
                 _surface.Dispose();
                 if (_glowSprite != null) { _glowSprite.Dispose(); _glowSprite = null; }
                 _csf.Dispose(); _lsf.Dispose(); _rsf.Dispose();
